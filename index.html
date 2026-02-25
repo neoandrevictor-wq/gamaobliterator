@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gama Obliterator | Real-Time AI Masking</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- EXIF-JS -->
+    <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Rajdhani:wght@500;700&display=swap');
+        
+        body { font-family: 'Rajdhani', sans-serif; background-color: #050505; color: #e2e8f0; overflow-x: hidden; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+        /* Background Grid "Cyberpunk" */
+        .bg-grid {
+            background-image: linear-gradient(rgba(244, 63, 94, 0.05) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(244, 63, 94, 0.05) 1px, transparent 1px);
+            background-size: 40px 40px;
+        }
+
+        /* Drag & Drop */
+        .drop-zone { transition: all 0.3s ease; border: 2px dashed #334155; }
+        .drop-zone.dragover { background-color: rgba(244, 63, 94, 0.1); border-color: #f43f5e; box-shadow: 0 0 30px rgba(244, 63, 94, 0.2) inset; }
+        
+        /* Interactive Viewer */
+        .interactive-wrapper { position: relative; width: 100%; border-radius: 0.2rem; overflow: hidden; border: 1px solid #334155; background: #000; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+        
+        /* Base Images */
+        #displayArea { position: relative; width: 100%; height: 100%; }
+        #baseImg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; }
+        
+        /* Auto-Mask Visualizer - Now permanent when tuning */
+        #autoMaskCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; opacity: 1; z-index: 5; mix-blend-mode: screen; transition: opacity 0.3s; }
+
+        /* Sliders */
+        .cyber-slider { appearance: none; width: 100%; height: 2px; background: #334155; outline: none; margin-top: 8px; }
+        .cyber-slider::-webkit-slider-thumb { appearance: none; width: 10px; height: 16px; background: #f43f5e; cursor: ew-resize; box-shadow: 0 0 10px #f43f5e; border-radius: 1px; transition: transform 0.1s; }
+        .cyber-slider::-webkit-slider-thumb:hover { transform: scale(1.5); }
+
+        .comparison-slider { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: none; z-index: 10;}
+        .comparison-slider img { position: absolute; width: 100%; height: 100%; object-fit: contain; top: 0; left: 0; pointer-events: none; }
+        .img-after { z-index: 2; clip-path: inset(0 50% 0 0); }
+        .img-before { z-index: 1; } 
+        
+        .slider-control { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 3; appearance: none; background: transparent; outline: none; margin: 0; cursor: ew-resize; }
+        .slider-control::-webkit-slider-thumb { appearance: none; width: 2px; height: 100vh; background: transparent; cursor: ew-resize; }
+        .slider-handle { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #f43f5e; z-index: 2; transform: translateX(-50%); pointer-events: none; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 15px #f43f5e; }
+        .slider-button { width: 40px; height: 40px; background: #000; border: 2px solid #f43f5e; transform: rotate(45deg); display: flex; align-items: center; justify-content: center; color: #f43f5e; font-size: 14px; box-shadow: 0 0 10px #f43f5e; }
+        .slider-button i { transform: rotate(-45deg); }
+
+        /* Terminal Logs */
+        .terminal { background: #0a0a0a; border: 1px solid #333; font-family: 'JetBrains Mono', monospace; font-size: 12px; height: 150px; overflow-y: auto; padding: 10px; color: #33ff33; text-shadow: 0 0 5px rgba(51, 255, 51, 0.5); }
+        .terminal::-webkit-scrollbar { width: 5px; background: #111; }
+        .terminal::-webkit-scrollbar-thumb { background: #333; }
+
+        /* Botões */
+        .tool-btn { position: relative; overflow: hidden; transition: all 0.2s; clip-path: polygon(10% 0, 100% 0, 100% 90%, 90% 100%, 0 100%, 0 10%); }
+        .tool-btn.obliterate { border-color: #ef4444; color: #fca5a5; background-color: rgba(239, 68, 68, 0.1); }
+        .tool-btn.obliterate:hover { background-color: #ef4444; color: white; box-shadow: 0 0 20px rgba(239, 68, 68, 0.6); }
+
+        canvas.histogram-canvas { width: 100%; height: 80px; background: #111; border: 1px solid #333; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-grid selection:bg-rose-500 selection:text-white">
+
+    <!-- Header -->
+    <header class="bg-black/80 backdrop-blur-md border-b border-rose-900/30 py-4 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <i class="fa-solid fa-burst text-rose-500 text-3xl animate-pulse"></i>
+                <div>
+                    <h1 class="text-3xl font-bold tracking-widest text-white uppercase" style="text-shadow: 0 0 10px rgba(244,63,94,0.5)">Gama Obliterator <span class="text-xs align-top text-black bg-rose-500 px-1 font-bold italic">PRO</span></h1>
+                </div>
+            </div>
+            <div class="flex items-center gap-4 text-xs font-mono">
+                <div class="flex items-center gap-2 text-slate-500">
+                    <i class="fa-solid fa-bolt"></i>
+                    <span id="gpuStatus" class="text-green-500">REAL-TIME ENGINE: ONLINE</span>
+                </div>
+                <div class="hidden sm:block text-slate-600">|</div>
+                <div class="hidden sm:block text-slate-500">V.7.0.0 SENSORY-CONTROL</div>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow w-full max-w-[1400px] mx-auto p-4 sm:p-8 flex flex-col gap-8">
+        
+        <!-- Upload Area -->
+        <div id="uploadSection" class="w-full py-16 transition-all duration-500">
+            <div id="dropZone" class="drop-zone rounded-sm p-16 text-center cursor-pointer hover:bg-rose-900/5 relative group bg-[#0a0a0a]">
+                <div class="absolute top-0 left-0 w-2 h-2 border-t-2 border-l-2 border-rose-500"></div>
+                <div class="absolute top-0 right-0 w-2 h-2 border-t-2 border-r-2 border-rose-500"></div>
+                <div class="absolute bottom-0 left-0 w-2 h-2 border-b-2 border-l-2 border-rose-500"></div>
+                <div class="absolute bottom-0 right-0 w-2 h-2 border-b-2 border-r-2 border-rose-500"></div>
+                
+                <i class="fa-solid fa-crosshairs text-5xl text-slate-700 group-hover:text-rose-500 transition-colors mb-6 group-hover:scale-110 duration-300"></i>
+                <h3 class="text-2xl font-bold text-white mb-2 tracking-wider">INITIATE UPLOAD SEQUENCE</h3>
+                <p class="text-slate-500 font-mono text-sm">DROP IMAGE OR <span class="text-rose-500 font-bold">CTRL+V</span> TO ENGAGE</p>
+                <input type="file" id="fileInput" class="hidden" accept="image/*">
+            </div>
+        </div>
+
+        <!-- Dashboard -->
+        <div id="resultDashboard" class="hidden flex flex-col lg:flex-row gap-6 animate-fade-in">
+            
+            <!-- Esquerda: Visualização + Controles -->
+            <div class="w-full lg:w-3/4 flex flex-col gap-4">
+                
+                <!-- Barra de Ferramentas e Sensibilidade -->
+                <div class="bg-black/50 p-4 border border-slate-800 backdrop-blur flex flex-col sm:flex-row gap-6 items-center justify-between" id="toolsHeader">
+                    
+                    <div class="flex-grow w-full max-w-md">
+                        <div class="flex justify-between items-end mb-1">
+                            <span class="text-xs font-mono text-slate-500"><i class="fa-solid fa-sliders mr-1"></i>REAL-TIME AUTO-MASK TOLERANCE:</span>
+                            <span id="sensitivityText" class="text-xs font-mono text-rose-400 font-bold">50%</span>
+                        </div>
+                        <input type="range" id="sensitivitySlider" min="0" max="100" value="50" class="cyber-slider">
+                        <div class="flex justify-between text-[9px] font-mono text-slate-600 mt-1">
+                            <span>STRICT (FEW POSITIVES)</span>
+                            <span>LOOSE (CATCHES ALL)</span>
+                        </div>
+                    </div>
+                    
+                    <!-- BOTÃO OBLITERATE (Auto) -->
+                    <div class="flex flex-col gap-1 w-full sm:w-auto mt-2 sm:mt-0">
+                        <span class="text-xs font-mono text-red-400 w-full mb-1 text-right hidden sm:block"><i class="fa-solid fa-skull mr-1"></i>0% BLUR ENGINE:</span>
+                        <button id="btnObliterate" class="w-full tool-btn obliterate px-8 py-3 border-2 border-red-900 text-sm font-bold font-mono uppercase tracking-[0.2em] flex items-center justify-center gap-3">
+                            <i class="fa-solid fa-fire"></i> EXECUTE CLONING
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Viewer -->
+                <div class="interactive-wrapper group" id="viewerWrapper">
+                    <div id="tagInput" class="absolute top-4 left-4 z-20 bg-black/70 px-2 py-1 text-[10px] font-mono text-slate-400 border border-slate-700 transition-opacity">INPUT: RAW IMAGE + PREVIEW MASK</div>
+                    <div id="tagOutput" class="hidden absolute top-4 right-4 z-20 bg-rose-900/80 px-2 py-1 text-[10px] font-mono text-white border border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.5)]">OUTPUT: TEXTURE CLONED</div>
+                    
+                    <!-- ÁREA DE VISUALIZAÇÃO -->
+                    <div id="displayArea">
+                        <img id="baseImg" alt="Original">
+                        <canvas id="autoMaskCanvas"></canvas>
+                    </div>
+
+                    <!-- SLIDER (Result) -->
+                    <div class="comparison-slider" id="sliderContainer">
+                        <img id="imgBefore" class="img-before" alt="Original com Marca">
+                        <img id="imgAfter" class="img-after" alt="Marca Removida">
+                        
+                        <div class="slider-handle" id="sliderLine">
+                            <div class="slider-button"><i class="fa-solid fa-arrows-left-right"></i></div>
+                        </div>
+                        <input type="range" min="0" max="100" value="50" id="sliderControl" class="slider-control">
+                    </div>
+                    
+                    <!-- Progress Overlay for AI -->
+                    <div id="aiProgressOverlay" class="hidden absolute inset-0 bg-black/80 z-30 flex flex-col items-center justify-center backdrop-blur-sm">
+                        <i id="aiIcon" class="fa-solid fa-clone fa-spin text-3xl text-rose-600 mb-4"></i>
+                        <div class="w-64 h-2 bg-slate-800 rounded overflow-hidden mb-2 border border-slate-700">
+                            <div id="aiProgressBar" class="h-full bg-rose-600 w-0 transition-all duration-300 shadow-[0_0_10px_#ef4444]"></div>
+                        </div>
+                        <p id="aiProgressText" class="font-mono text-red-400 text-sm animate-pulse">RECONSTRUCTING TEXTURE...</p>
+                        <p class="text-[10px] text-slate-500 mt-2 font-mono">GRABBING SURROUNDING PIXELS (0% BLUR)</p>
+                    </div>
+                </div>
+
+                <!-- Botões Finais -->
+                <div class="flex gap-4">
+                    <button id="btnDownload" class="hidden flex-grow py-4 bg-gradient-to-r from-rose-700 to-red-600 hover:from-rose-600 hover:to-red-500 text-white font-bold tracking-[0.2em] shadow-lg shadow-rose-900/50 clip-path-polygon transition-transform active:scale-[0.99] flex justify-center items-center gap-3">
+                        <i class="fa-solid fa-download"></i> EXPORT CLEAN IMAGE
+                    </button>
+                    <!-- Tentar Novamente -->
+                    <button id="btnRetry" class="hidden py-4 px-6 border border-slate-700 bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 font-mono text-xs uppercase tracking-[0.1em] transition-colors flex items-center gap-2">
+                        <i class="fa-solid fa-rotate-left"></i> EDIT MASK
+                    </button>
+                </div>
+            </div>
+
+            <!-- Direita: HUD Técnico -->
+            <div class="w-full lg:w-1/4 flex flex-col gap-4">
+                
+                <!-- Terminal Log -->
+                <div class="bg-black border border-slate-800 p-1">
+                    <div class="bg-slate-900 px-2 py-1 text-[10px] font-mono text-slate-400 border-b border-slate-800">SYSTEM LOG</div>
+                    <div id="systemLog" class="terminal">
+                        <div>> SYSTEM READY.</div>
+                        <div>> WAITING FOR INPUT...</div>
+                    </div>
+                </div>
+
+                <!-- Histograma -->
+                <div class="bg-[#0a0a0a] border border-slate-800 p-3">
+                    <h4 class="text-[10px] font-mono text-slate-500 mb-2 uppercase">Color Variance Map</h4>
+                    <canvas id="histogramCanvas" class="histogram-canvas"></canvas>
+                </div>
+
+                <!-- Metadados -->
+                <div class="bg-[#0a0a0a] border border-slate-800 p-4 flex-grow font-mono text-xs space-y-3">
+                    <h4 class="text-[10px] text-rose-500 mb-2 uppercase border-b border-rose-900/30 pb-1">Target Data</h4>
+                    <div class="flex justify-between"><span class="text-slate-500">FILE:</span> <span id="metaName" class="text-white truncate w-20">--</span></div>
+                    <div class="flex justify-between"><span class="text-slate-500">RES:</span> <span id="metaDims" class="text-rose-400">--</span></div>
+                    <div class="flex justify-between"><span class="text-slate-500">SENSITIVITY:</span> <span id="metaSens" class="text-white">50%</span></div>
+                    <div class="flex justify-between"><span class="text-slate-500">THREATS:</span> <span id="metaMask" class="text-red-500">0 PX</span></div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- Setup Inicial e Referências DOM ---
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const uploadSection = document.getElementById('uploadSection');
+        const resultDashboard = document.getElementById('resultDashboard');
+        const systemLog = document.getElementById('systemLog');
+        
+        const displayArea = document.getElementById('displayArea');
+        const baseImg = document.getElementById('baseImg');
+        const autoMaskCanvas = document.getElementById('autoMaskCanvas');
+        const maskCtx = autoMaskCanvas.getContext('2d');
+        const viewerWrapper = document.getElementById('viewerWrapper');
+        
+        const sliderContainer = document.getElementById('sliderContainer');
+        const imgBefore = document.getElementById('imgBefore');
+        const imgAfter = document.getElementById('imgAfter');
+        const sliderControl = document.getElementById('sliderControl');
+        const sliderLine = document.getElementById('sliderLine');
+        
+        const histCanvas = document.getElementById('histogramCanvas');
+        const btnObliterate = document.getElementById('btnObliterate');
+        const btnDownload = document.getElementById('btnDownload');
+        const btnRetry = document.getElementById('btnRetry');
+        const toolsHeader = document.getElementById('toolsHeader');
+        
+        const sensitivitySlider = document.getElementById('sensitivitySlider');
+        const sensitivityText = document.getElementById('sensitivityText');
+        const metaSens = document.getElementById('metaSens');
+        const metaMask = document.getElementById('metaMask');
+        
+        const tagInput = document.getElementById('tagInput');
+        const tagOutput = document.getElementById('tagOutput');
+        const aiProgressOverlay = document.getElementById('aiProgressOverlay');
+        const aiProgressBar = document.getElementById('aiProgressBar');
+
+        // Variáveis de Estado
+        let originalImageData = null; 
+        let currentImgWidth = 0;
+        let currentImgHeight = 0;
+        let isProcessing = false;
+        
+        // Controle de Máscara Real-Time
+        let currentMaskArray = null;
+        let isMaskCalculating = false;
+        let pendingSensValue = null;
+
+        // --- Logger do Terminal ---
+        function log(msg, type = 'info') {
+            const div = document.createElement('div');
+            const time = new Date().toLocaleTimeString('pt-BR', {hour12:false});
+            div.innerHTML = `<span class="opacity-50">[${time}]</span> ${msg}`;
+            if(type === 'error') div.style.color = '#ff3333';
+            if(type === 'warning') div.style.color = '#ffff33';
+            if(type === 'process') div.style.color = '#fca5a5';
+            systemLog.appendChild(div);
+            systemLog.scrollTop = systemLog.scrollHeight;
+        }
+
+        // --- Eventos de Upload ---
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault(); dropZone.classList.remove('dragover');
+            if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => { if(e.target.files.length) handleFile(e.target.files[0]); });
+        window.addEventListener('paste', (e) => {
+            const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+            for (let index in items) {
+                if (items[index].kind === 'file' && items[index].type.includes('image/')) {
+                    handleFile(items[index].getAsFile());
+                    break;
+                }
+            }
+        });
+
+        // --- Manipulação do Arquivo ---
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) return alert('INVALID FILE TYPE');
+            
+            uploadSection.classList.add('hidden');
+            resultDashboard.classList.remove('hidden');
+            
+            log(`> CARREGANDO IMAGEM: ${file.name}`);
+            document.getElementById('metaName').textContent = file.name;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target.result;
+                img.onload = () => {
+                    // Resolução interna mantida otimizada para performance em tempo real
+                    const MAX_WIDTH = 1200; 
+                    let w = img.width, h = img.height;
+                    if(w > MAX_WIDTH) {
+                        h = Math.floor(h * (MAX_WIDTH / w)); w = MAX_WIDTH;
+                    }
+                    currentImgWidth = w;
+                    currentImgHeight = h;
+                    document.getElementById('metaDims').textContent = `${w}x${h}`;
+                    
+                    baseImg.src = img.src;
+                    imgBefore.src = img.src;
+                    autoMaskCanvas.width = w;
+                    autoMaskCanvas.height = h;
+                    
+                    const tempCanvas = document.createElement('canvas');
+                    tempCanvas.width = w; tempCanvas.height = h;
+                    const ctx = tempCanvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, w, h);
+                    originalImageData = ctx.getImageData(0, 0, w, h);
+                    
+                    updateHistogram(originalImageData.data);
+                    log(`> TRAMA NEURAL ATIVADA. AJUSTE A MÁSCARA EM TEMPO REAL.`);
+                    
+                    // Dispara a primeira geração de máscara automaticamente
+                    requestMaskUpdate(sensitivitySlider.value);
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // --- SISTEMA DE REAL-TIME MASKING (Throttle) ---
+        sensitivitySlider.addEventListener('input', (e) => {
+            const val = e.target.value;
+            sensitivityText.textContent = `${val}%`;
+            metaSens.textContent = `${val}%`;
+            requestMaskUpdate(val);
+        });
+
+        function requestMaskUpdate(val) {
+            pendingSensValue = val;
+            if (!isMaskCalculating) {
+                processNextMask();
+            }
+        }
+
+        function processNextMask() {
+            if (pendingSensValue === null) return;
+            isMaskCalculating = true;
+            let val = pendingSensValue;
+            pendingSensValue = null;
+
+            // requestAnimationFrame garante que a renderização não trave o drag do mouse
+            requestAnimationFrame(() => {
+                if(!originalImageData) return;
+                
+                const result = generateAutoMask(originalImageData.data, currentImgWidth, currentImgHeight, val);
+                currentMaskArray = result.mask;
+                
+                renderMaskOverlay(currentMaskArray);
+                metaMask.textContent = `${result.count} PX`;
+                
+                isMaskCalculating = false;
+                
+                // Se o usuário moveu o slider enquanto processava, roda de novo
+                if (pendingSensValue !== null) {
+                    processNextMask();
+                }
+            });
+        }
+
+        // --- Heurística de Scanner Matemático Dinâmico ---
+        function generateAutoMask(data, w, h, sensValue) {
+            let mask = new Uint8ClampedArray(w * h * 4);
+            let rawDetect = new Uint8Array(w * h);
+            let anomaliesFound = 0;
+
+            const norm = parseInt(sensValue) / 100;
+            const edgeThresh = 45 - (norm * 35);        
+            const colorVarThresh = 15 + (norm * 65);    
+            const lumHighThresh = 210 - (norm * 70);    
+            const lumLowThresh = 20 + (norm * 70);      
+
+            for (let y = 1; y < h - 1; y++) {
+                for (let x = 1; x < w - 1; x++) {
+                    let idx = (y * w + x) * 4;
+                    let r = data[idx], g = data[idx+1], b = data[idx+2];
+                    let lum = 0.299*r + 0.587*g + 0.114*b;
+                    
+                    let idxRight = (y * w + (x+1)) * 4;
+                    let idxBottom = ((y+1) * w + x) * 4;
+                    
+                    let lumR = 0.299*data[idxRight] + 0.587*data[idxRight+1] + 0.114*data[idxRight+2];
+                    let lumB = 0.299*data[idxBottom] + 0.587*data[idxBottom+1] + 0.114*data[idxBottom+2];
+                    let edgeStrength = Math.abs(lum - lumR) + Math.abs(lum - lumB);
+                    
+                    if ((lum > lumHighThresh || lum < lumLowThresh) && edgeStrength > edgeThresh) {
+                        let colorVar = Math.max(r,g,b) - Math.min(r,g,b);
+                        if(colorVar < colorVarThresh) { 
+                            rawDetect[y * w + x] = 1;
+                        }
+                    }
+                }
+            }
+
+            // Dilation Pass
+            const dilationRadius = 3;
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    if (rawDetect[y * w + x] === 1) {
+                        for (let dy = -dilationRadius; dy <= dilationRadius; dy++) {
+                            for (let dx = -dilationRadius; dx <= dilationRadius; dx++) {
+                                let ny = y + dy, nx = x + dx;
+                                if (ny >= 0 && ny < h && nx >= 0 && nx < w) {
+                                    let mIdx = (ny * w + nx) * 4;
+                                    if(mask[mIdx+3] === 0) {
+                                        mask[mIdx] = 239;     
+                                        mask[mIdx+1] = 68;    
+                                        mask[mIdx+2] = 68;    
+                                        // Alpha em 200 (~78% de opacidade) para o usuário ver o texto por baixo
+                                        mask[mIdx+3] = 200;   
+                                        anomaliesFound++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return { mask: mask, count: anomaliesFound };
+        }
+
+        function renderMaskOverlay(maskDataArray) {
+            const imgData = maskCtx.createImageData(currentImgWidth, currentImgHeight);
+            imgData.data.set(maskDataArray);
+            maskCtx.putImageData(imgData, 0, 0);
+        }
+
+        // --- EXECUÇÃO (OBLITERATE BUTTON) ---
+        btnObliterate.addEventListener('click', async () => {
+            if (isProcessing || !originalImageData || !currentMaskArray) return;
+            
+            // Verifica se a máscara não está vazia
+            let hasMask = false;
+            for(let i=3; i<currentMaskArray.length; i+=4) { if(currentMaskArray[i] > 0) { hasMask = true; break; } }
+            
+            if(!hasMask) {
+                alert("The mask is empty! Increase sensitivity or choose another image.");
+                return;
+            }
+
+            isProcessing = true;
+            btnObliterate.classList.add('opacity-50', 'cursor-not-allowed');
+            aiProgressOverlay.classList.remove('hidden');
+            
+            log('> EXECUTANDO CLONAGEM ESTRUTURAL (0% BLUR)...', 'process');
+            aiProgressBar.style.width = "20%";
+
+            // Pequeno delay pra UI processar a barra
+            setTimeout(() => {
+                executeTextureCloning(originalImageData.data, currentMaskArray);
+            }, 100);
+        });
+
+        // --- SISTEMA DE CLONAGEM DE TEXTURA EXATA (Zero Blur) ---
+        function executeTextureCloning(imgData, maskData) {
+            const w = currentImgWidth;
+            const h = currentImgHeight;
+            let output = new Uint8ClampedArray(imgData);
+
+            for (let x = 0; x < w; x++) {
+                let y = 0;
+                while (y < h) {
+                    let idx = (y * w + x) * 4;
+                    
+                    if (maskData[idx + 3] > 0) {
+                        let y_start = y;
+                        while (y < h && maskData[(y * w + x) * 4 + 3] > 0) y++;
+                        let segmentHeight = y - y_start;
+
+                        let validOffset = null;
+                        let searchY = y_start - 1;
+
+                        while (searchY >= 0) {
+                            let isClean = true;
+                            for(let i=0; i<segmentHeight; i++) {
+                                let checkY = searchY - i;
+                                if(checkY < 0 || maskData[(checkY * w + x) * 4 + 3] > 0) {
+                                    isClean = false; break;
+                                }
+                            }
+                            if (isClean) { validOffset = searchY; break; }
+                            searchY--;
+                        }
+
+                        if (validOffset === null) {
+                            searchY = y + 1;
+                            while (searchY < h) {
+                                let isClean = true;
+                                for(let i=0; i<segmentHeight; i++) {
+                                    let checkY = searchY + i;
+                                    if(checkY >= h || maskData[(checkY * w + x) * 4 + 3] > 0) {
+                                        isClean = false; break;
+                                    }
+                                }
+                                if (isClean) { validOffset = searchY; break; }
+                                searchY++;
+                            }
+                        }
+
+                        if (validOffset === null) validOffset = Math.max(0, y_start - segmentHeight - 2);
+
+                        for (let i = 0; i < segmentHeight; i++) {
+                            let srcY = (validOffset < y_start) 
+                                ? validOffset - segmentHeight + 1 + i 
+                                : validOffset + i;
+                                
+                            srcY = Math.max(0, Math.min(h-1, srcY));
+
+                            let dstIdx = ((y_start + i) * w + x) * 4;
+                            let srcIdx = (srcY * w + x) * 4;
+
+                            output[dstIdx] = imgData[srcIdx];       
+                            output[dstIdx+1] = imgData[srcIdx+1];   
+                            output[dstIdx+2] = imgData[srcIdx+2];   
+                            output[dstIdx+3] = 255;
+                        }
+                    } else {
+                        y++;
+                    }
+                }
+            }
+
+            aiProgressBar.style.width = `100%`;
+            setTimeout(() => {
+                renderFinalImage(output);
+            }, 300);
+        }
+
+        function renderFinalImage(finalArray) {
+            log('> PROCESSO FINALIZADO COM SUCESSO.', 'process');
+
+            const canvas = document.createElement('canvas');
+            canvas.width = currentImgWidth; 
+            canvas.height = currentImgHeight;
+            const ctx = canvas.getContext('2d');
+            
+            const newImgData = ctx.createImageData(currentImgWidth, currentImgHeight);
+            newImgData.data.set(finalArray);
+            ctx.putImageData(newImgData, 0, 0);
+            
+            const resultUrl = canvas.toDataURL('image/jpeg', 0.95);
+            
+            // Transição para o modo Resultado
+            imgAfter.src = resultUrl;
+            updateHistogram(finalArray);
+            
+            displayArea.style.display = 'none';
+            sliderContainer.style.display = 'block';
+            toolsHeader.classList.add('hidden');
+            tagInput.classList.add('hidden');
+            tagOutput.classList.remove('hidden');
+            
+            btnDownload.classList.remove('hidden');
+            btnRetry.classList.remove('hidden'); 
+            
+            aiProgressOverlay.classList.add('hidden');
+            btnObliterate.classList.remove('opacity-50', 'cursor-not-allowed');
+            
+            isProcessing = false;
+        }
+
+        // --- Botão de Retornar (Tentar de novo) ---
+        btnRetry.addEventListener('click', () => {
+            sliderContainer.style.display = 'none';
+            displayArea.style.display = 'block';
+            toolsHeader.classList.remove('hidden');
+            tagInput.classList.remove('hidden');
+            tagOutput.classList.add('hidden');
+            
+            btnDownload.classList.add('hidden');
+            btnRetry.classList.add('hidden');
+            
+            // A máscara já está lá no Canvas renderizada pelo último update
+            log(`> MODO DE PREVIEW REATIVADO. AJUSTE A SENSIBILIDADE.`);
+        });
+
+        // --- Interações Finais ---
+        sliderControl.addEventListener('input', (e) => {
+            const val = e.target.value;
+            imgAfter.style.clipPath = `inset(0 ${100-val}% 0 0)`;
+            sliderLine.style.left = `${val}%`;
+        });
+
+        btnDownload.addEventListener('click', () => {
+            const a = document.createElement('a');
+            a.href = imgAfter.src;
+            a.download = `GamaObliterator_PRO_${Date.now()}.jpg`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            log(`> ARQUIVO EXPORTADO PARA A MÁQUINA LOCAL.`);
+        });
+
+        function updateHistogram(data) {
+            const ctx = histCanvas.getContext('2d');
+            ctx.clearRect(0,0,histCanvas.width, histCanvas.height);
+            ctx.globalCompositeOperation = 'screen';
+            
+            const r=new Array(256).fill(0), g=new Array(256).fill(0), b=new Array(256).fill(0);
+            for(let i=0; i<data.length; i+=16) {
+                r[data[i]]++; g[data[i+1]]++; b[data[i+2]]++;
+            }
+            const max = Math.max(...r,...g,...b);
+            const scale = histCanvas.height / max;
+            
+            [r,g,b].forEach((arr, idx) => {
+                ctx.beginPath();
+                ctx.strokeStyle = idx===0?'#ef4444':idx===1?'#22c55e':'#3b82f6';
+                ctx.moveTo(0, histCanvas.height);
+                for(let i=0; i<256; i++) ctx.lineTo(i/255*histCanvas.width, histCanvas.height - arr[i]*scale);
+                ctx.stroke();
+            });
+        }
+    </script>
+</body>
+</html>
